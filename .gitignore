@@ -1,44 +1,358 @@
-# Local .terraform directories
-.terraform/
+# =============================================================================
+# EKS GitOps Microservices Platform — .gitignore
+#
+# Covers: Go · Java/Gradle · C#/.NET · Node.js · Python · Docker ·
+#         Terraform · Kubernetes/Helm · IDE tooling · OS artefacts
+# =============================================================================
 
-# .tfstate files
+
+# =============================================================================
+# SECRETS & CREDENTIALS — never commit these
+# =============================================================================
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+*.keystore
+*.truststore
+service-account*.json
+*-credentials.json
+credentials.json
+gcloud-key.json
+kubeconfig
+kubeconfig.*
+~/.kube/config
+
+
+# =============================================================================
+# GO
+# =============================================================================
+# Compiled binaries
+bin/
+dist/
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+*.test
+*.out
+
+# Go build / module cache (never commit the vendor cache unless you pin it)
+vendor/
+
+# Go workspace
+go.work.sum
+
+# Coverage & profiling output
+*.coverprofile
+coverage.out
+cpu.prof
+mem.prof
+
+
+# =============================================================================
+# JAVA / GRADLE  (adservice)
+# =============================================================================
+# Build output
+src/adservice/build/
+src/adservice/.gradle/
+src/adservice/out/
+
+# Gradle wrapper zip — downloaded at build time, no need to commit
+src/adservice/gradle/wrapper/gradle-*.zip
+
+# Compiled class files
+*.class
+
+# JAR / WAR / EAR archives
+*.jar
+*.war
+*.ear
+*.nar
+
+# Logs produced by Gradle
+gradle-app.setting
+!gradle-wrapper.jar
+
+# IntelliJ IDEA module files for Gradle
+*.iml
+
+
+# =============================================================================
+# C# / .NET  (cartservice)
+# =============================================================================
+# Build output
+src/cartservice/**/bin/
+src/cartservice/**/obj/
+src/cartservice/**/out/
+
+# NuGet packages (restored automatically)
+src/cartservice/**/packages/
+src/cartservice/**/*.nupkg
+src/cartservice/**/*.snupkg
+
+# .NET publish output
+src/cartservice/**/publish/
+
+# User-specific Visual Studio settings
+*.user
+*.suo
+*.userosscache
+*.sln.docstates
+.vs/
+
+# Rider
+.idea/
+
+# Test results
+src/cartservice/**/TestResults/
+
+
+# =============================================================================
+# NODE.JS  (currencyservice · paymentservice)
+# =============================================================================
+node_modules/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+lerna-debug.log*
+.npm
+.yarn/cache
+.yarn/unplugged
+.yarn/build-state.yml
+.yarn/install-state.gz
+.pnp.*
+
+# Build output
+src/currencyservice/dist/
+src/paymentservice/dist/
+
+# Lock files are intentionally committed — do NOT ignore package-lock.json
+
+
+# =============================================================================
+# PYTHON  (emailservice · recommendationservice · loadgenerator ·
+#          shoppingassistantservice)
+# =============================================================================
+__pycache__/
+*.py[cod]
+*$py.class
+*.pyo
+
+# Virtual environments
+.venv/
+venv/
+env/
+ENV/
+.env/
+.pyenv/
+
+# Distribution / packaging
+*.egg
+*.egg-info/
+dist/
+build/
+eggs/
+parts/
+var/
+sdist/
+wheels/
+pip-wheel-metadata/
+share/python-wheels/
+MANIFEST
+
+# Installer logs
+pip-log.txt
+pip-delete-this-directory.txt
+
+# Unit test / coverage
+.tox/
+.nox/
+.coverage
+.coverage.*
+.cache
+nosetests.xml
+coverage.xml
+*.cover
+*.py,cover
+htmlcov/
+.pytest_cache/
+.hypothesis/
+
+# Jupyter
+.ipynb_checkpoints/
+*.ipynb
+
+# mypy / pyright / ruff caches
+.mypy_cache/
+.dmypy.json
+dmypy.json
+.pyright/
+.ruff_cache/
+
+
+# =============================================================================
+# DOCKER
+# =============================================================================
+# Local build logs captured during development
+*.log
+build-*.log
+pull-*.log
+
+# Docker override files for local dev (keep the base compose file)
+docker-compose.override.yml
+docker-compose.local.yml
+
+# BuildKit cache exports
+.buildx-cache/
+
+
+# =============================================================================
+# TERRAFORM
+# =============================================================================
+# Local state and lock files
+.terraform/
+.terraform.lock.hcl
 *.tfstate
 *.tfstate.*
-
-# Crash log files
+*.tfstate.backup
 crash.log
 crash.*.log
 
-# Exclude all .tfvars files, which are likely to contain sensitive data, such as
-# password, private keys, and other secrets. These should not be part of version
-# control as they are data points which are potentially sensitive and subject
-# to change depending on the environment.
+# Variable files often contain secrets
 *.tfvars
 *.tfvars.json
 
-# Ignore override files as they are usually used to override resources locally and so
-# are not checked in
+# Override files are local-only
 override.tf
 override.tf.json
 *_override.tf
 *_override.tf.json
 
-# Ignore transient lock info files created by terraform apply
-.terraform.tfstate.lock.info
+# Plan output
+*.tfplan
+tfplan
 
-# Include override files you do wish to add to version control using negated pattern
-# !example_override.tf
-
-# Include tfplan files to ignore the plan output of command: terraform plan -out=tfplan
-# example: *tfplan*
-
-# Ignore CLI configuration files
+# Terraform CLI config
 .terraformrc
 terraform.rc
 
-# Optional: ignore graph output files generated by `terraform graph`
-# *.dot
 
-# Optional: ignore plan files saved before destroying Terraform configuration
-# Uncomment the line below if you want to ignore planout files.
-# planout
+# =============================================================================
+# KUBERNETES / HELM / GITOPS
+# =============================================================================
+# Rendered Helm chart output (use `helm template` output only in CI)
+charts/*/charts/
+charts/*/Chart.lock
+
+# Kubeseal encrypted secret originals — keep the sealed version, not the plain one
+*-secret.yaml
+*-secrets.yaml
+!*-sealed-secret.yaml
+!*-sealedsecrets.yaml
+
+# Skaffold local profiles
+skaffold.*.yaml
+!skaffold.yaml
+
+# kustomize build output
+kustomize-output/
+
+
+# =============================================================================
+# EDITORS & IDES
+# =============================================================================
+# VS Code
+.vscode/
+!.vscode/extensions.json
+!.vscode/settings.json.example
+
+# JetBrains (IntelliJ / GoLand / Rider / PyCharm)
+.idea/
+*.iws
+*.ipr
+out/
+
+# Vim / Neovim
+*.swp
+*.swo
+*~
+.netrwhist
+Session.vim
+.vim/
+
+# Emacs
+\#*\#
+.\#*
+*.elc
+
+# Eclipse
+.classpath
+.project
+.settings/
+.factorypath
+
+# Sublime Text
+*.sublime-project
+*.sublime-workspace
+
+# Kiro IDE
+.kiro/
+
+
+# =============================================================================
+# OPERATING SYSTEM
+# =============================================================================
+# macOS
+.DS_Store
+.AppleDouble
+.LSOverride
+._*
+.Spotlight-V100
+.Trashes
+.fseventsd
+
+# Windows
+Thumbs.db
+Thumbs.db:encryptable
+ehthumbs.db
+ehthumbs_vista.db
+Desktop.ini
+$RECYCLE.BIN/
+*.lnk
+
+# Linux
+*~
+.directory
+.Trash-*
+
+
+# =============================================================================
+# MISC TOOLING
+# =============================================================================
+# Skaffold cache
+.skaffold/
+
+# Locust output (load generator)
+locust_*.csv
+locust_exceptions.csv
+
+# Protocol Buffers generated files — regenerate with genproto.sh
+# Comment these out if you prefer to commit generated proto stubs
+src/**/genproto/*.pb.go
+src/**/*_pb2.py
+src/**/*_pb2_grpc.py
+src/**/*_grpc.pb.go
+
+# Temporary files dropped during debugging
+tmp/
+temp/
+*.tmp
+*.bak
+*.orig

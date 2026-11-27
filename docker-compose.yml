@@ -1,0 +1,269 @@
+# Docker Compose for the Online Boutique microservices
+# Usage: docker compose up --build
+#
+# Notes:
+#   - shoppingassistantservice requires GCP credentials and a live AlloyDB
+#     instance; it is disabled by default (profile "full").
+#   - Go services and cartservice use distroless images (no shell), so no
+#     healthchecks are defined for them; depends_on is ordering-only.
+
+x-no-observability: &no-obs
+  DISABLE_PROFILER: "1"
+  ENABLE_TRACING: "0"
+  DISABLE_STATS: "1"
+
+services:
+
+  # ---------------------------------------------------------------------------
+  # Redis – backing store for cartservice
+  # ---------------------------------------------------------------------------
+  redis-cart:
+    image: redis:7.4-alpine
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+  # ---------------------------------------------------------------------------
+  # Ad Service (Java / gRPC :9555)
+  # ---------------------------------------------------------------------------
+  adservice:
+    build:
+      context: ./src/adservice
+    ports:
+      - "9555:9555"
+    environment:
+      PORT: "9555"
+      <<: *no-obs
+    healthcheck:
+      test: ["CMD-SHELL", "nc -z localhost 9555 || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
+  # ---------------------------------------------------------------------------
+  # Cart Service (.NET / gRPC :7070) – backed by Redis
+  # ---------------------------------------------------------------------------
+  cartservice:
+    build:
+      context: ./src/cartservice/src
+    ports:
+      - "7070:7070"
+    environment:
+      REDIS_ADDR: "redis-cart:6379"
+      ASPNETCORE_HTTP_PORTS: "7070"
+      DOTNET_EnableDiagnostics: "0"
+    depends_on:
+      redis-cart:
+        condition: service_healthy
+
+  # ---------------------------------------------------------------------------
+  # Currency Service (Node.js / gRPC :7000)
+  # ---------------------------------------------------------------------------
+  currencyservice:
+    build:
+      context: ./src/currencyservice
+    ports:
+      - "7000:7000"
+    environment:
+      PORT: "7000"
+      DISABLE_PROFILER: "1"
+      ENABLE_TRACING: "0"
+    healthcheck:
+      test: ["CMD-SHELL", "nc -z localhost 7000 || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # ---------------------------------------------------------------------------
+  # Product Catalog Service (Go / gRPC :3550)
+  # ---------------------------------------------------------------------------
+  productcatalogservice:
+    build:
+      context: ./src/productcatalogservice
+    ports:
+      - "3550:3550"
+    environment:
+      PORT: "3550"
+      <<: *no-obs
+
+  # ---------------------------------------------------------------------------
+  # Shipping Service (Go / gRPC :50051)
+  # ---------------------------------------------------------------------------
+  shippingservice:
+    build:
+      context: ./src/shippingservice
+    ports:
+      - "50051:50051"
+    environment:
+      APP_PORT: "50051"
+      <<: *no-obs
+
+  # ---------------------------------------------------------------------------
+  # Payment Service (Node.js / gRPC :50051)
+  # Mapped to host :50052 to avoid colliding with shippingservice
+  # ---------------------------------------------------------------------------
+  paymentservice:
+    build:
+      context: ./src/paymentservice
+    ports:
+      - "50052:50051"
+    environment:
+      PORT: "50051"
+      DISABLE_PROFILER: "1"
+      ENABLE_TRACING: "0"
+    healthcheck:
+      test: ["CMD-SHELL", "nc -z localhost 50051 || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # ---------------------------------------------------------------------------
+  # Email Service (Python / gRPC :8080, dummy mode)
+  # ---------------------------------------------------------------------------
+  emailservice:
+    build:
+      context: ./src/emailservice
+    ports:
+      - "8081:8080"
+    environment:
+      PORT: "8080"
+      DISABLE_PROFILER: "1"
+      ENABLE_TRACING: "0"
+    healthcheck:
+      test: ["CMD-SHELL", "nc -z localhost 8080 || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # ---------------------------------------------------------------------------
+  # Recommendation Service (Python / gRPC :8080)
+  # ---------------------------------------------------------------------------
+  recommendationservice:
+    build:
+      context: ./src/recommendationservice
+    ports:
+      - "8082:8080"
+    environment:
+      PORT: "8080"
+      PRODUCT_CATALOG_SERVICE_ADDR: "productcatalogservice:3550"
+      DISABLE_PROFILER: "1"
+      ENABLE_TRACING: "0"
+    depends_on:
+      productcatalogservice:
+        condition: service_started
+    healthcheck:
+      test: ["CMD-SHELL", "nc -z localhost 8080 || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # ---------------------------------------------------------------------------
+  # Checkout Service (Go / gRPC :5050)
+  # ---------------------------------------------------------------------------
+  checkoutservice:
+    build:
+      context: ./src/checkoutservice
+    ports:
+      - "5050:5050"
+    environment:
+      PORT: "5050"
+      PRODUCT_CATALOG_SERVICE_ADDR: "productcatalogservice:3550"
+      SHIPPING_SERVICE_ADDR: "shippingservice:50051"
+      PAYMENT_SERVICE_ADDR: "paymentservice:50051"
+      EMAIL_SERVICE_ADDR: "emailservice:8080"
+      CURRENCY_SERVICE_ADDR: "currencyservice:7000"
+      CART_SERVICE_ADDR: "cartservice:7070"
+      <<: *no-obs
+    depends_on:
+      productcatalogservice:
+        condition: service_started
+      shippingservice:
+        condition: service_started
+      paymentservice:
+        condition: service_started
+      emailservice:
+        condition: service_healthy
+      currencyservice:
+        condition: service_healthy
+      cartservice:
+        condition: service_started
+
+  # ---------------------------------------------------------------------------
+  # Frontend (Go / HTTP :8080)
+  # ---------------------------------------------------------------------------
+  frontend:
+    build:
+      context: ./src/frontend
+    ports:
+      - "8080:8080"
+    environment:
+      PORT: "8080"
+      PRODUCT_CATALOG_SERVICE_ADDR: "productcatalogservice:3550"
+      CURRENCY_SERVICE_ADDR: "currencyservice:7000"
+      CART_SERVICE_ADDR: "cartservice:7070"
+      RECOMMENDATION_SERVICE_ADDR: "recommendationservice:8080"
+      CHECKOUT_SERVICE_ADDR: "checkoutservice:5050"
+      SHIPPING_SERVICE_ADDR: "shippingservice:50051"
+      AD_SERVICE_ADDR: "adservice:9555"
+      SHOPPING_ASSISTANT_SERVICE_ADDR: "shoppingassistantservice:8080"
+      <<: *no-obs
+    depends_on:
+      productcatalogservice:
+        condition: service_started
+      currencyservice:
+        condition: service_healthy
+      cartservice:
+        condition: service_started
+      recommendationservice:
+        condition: service_healthy
+      checkoutservice:
+        condition: service_started
+      shippingservice:
+        condition: service_started
+      adservice:
+        condition: service_healthy
+
+  # ---------------------------------------------------------------------------
+  # Load Generator (Locust) – drives traffic against the frontend
+  # ---------------------------------------------------------------------------
+  loadgenerator:
+    build:
+      context: ./src/loadgenerator
+    environment:
+      FRONTEND_ADDR: "frontend:8080"
+      USERS: "10"
+      RATE: "1"
+    depends_on:
+      frontend:
+        condition: service_started
+    restart: on-failure
+
+  # ---------------------------------------------------------------------------
+  # Shopping Assistant Service (Python / HTTP :8080)
+  # Requires GCP credentials, Secret Manager and a live AlloyDB instance.
+  # Enable with: docker compose --profile full up
+  # ---------------------------------------------------------------------------
+  shoppingassistantservice:
+    profiles:
+      - full
+    build:
+      context: ./src/shoppingassistantservice
+    ports:
+      - "8083:8080"
+    environment:
+      PORT: "8080"
+      PROJECT_ID: "${GOOGLE_CLOUD_PROJECT}"
+      REGION: "${GOOGLE_CLOUD_REGION:-us-central1}"
+      ALLOYDB_DATABASE_NAME: "${ALLOYDB_DATABASE_NAME}"
+      ALLOYDB_TABLE_NAME: "${ALLOYDB_TABLE_NAME}"
+      ALLOYDB_CLUSTER_NAME: "${ALLOYDB_CLUSTER_NAME}"
+      ALLOYDB_INSTANCE_NAME: "${ALLOYDB_INSTANCE_NAME}"
+      ALLOYDB_SECRET_NAME: "${ALLOYDB_SECRET_NAME}"
+    volumes:
+      # GCP application-default credentials for local development
+      - "${USERPROFILE}/.config/gcloud:/root/.config/gcloud:ro"
