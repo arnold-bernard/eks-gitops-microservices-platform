@@ -1,0 +1,173 @@
+// =============================================================================
+// cartservice — C# / .NET pipeline
+// =============================================================================
+pipeline {
+    agent { label 'build-node' }
+
+    options {
+        buildDiscarder(logRotator(numToKeepStr: '20'))
+        timeout(time: 30, unit: 'MINUTES')
+        timestamps()
+        disableConcurrentBuilds(abortPrevious: true)
+    }
+
+    environment {
+        SERVICE_NAME = 'cartservice'
+        AWS_REGION   = 'us-east-1'
+        AWS_ACCOUNT_ID = credentials('AWS_ACCOUNT_ID')
+        ECR_REGISTRY = "${AWS_ACCOUNT_ID}.dkr.ecr.${AWS_REGION}.amazonaws.com"
+        ECR_REPO     = "eks-gitops-microservices/cartservice"
+        GIT_SHA      = sh(script: 'git rev-parse --short HEAD', returnStdout: true).trim()
+        IMAGE_TAG    = "${GIT_SHA}-${BUILD_NUMBER}"
+        IMAGE_URI    = "${ECR_REGISTRY}/${ECR_REPO}"
+    }
+
+    parameters {
+        booleanParam(name: 'SKIP_TESTS',  defaultValue: false, description: 'Skip unit tests')
+        booleanParam(name: 'SKIP_SCAN',   defaultValue: false, description: 'Skip Trivy image scan')
+        booleanParam(name: 'PUSH_TO_ECR', defaultValue: true,  description: 'Push image to ECR')
+    }
+
+    stages {
+
+        stage('Checkout') {
+            steps { checkout scm }
+        }
+
+        stage('Dependency Audit') {
+            steps {
+                dir('src/cartservice/src') {
+                    sh '''
+                        dotnet list package --vulnerable --include-transitive \
+                            2>&1 | tee dotnet-vuln.txt
+                        if grep -qi "has the following vulnerable packages" dotnet-vuln.txt; then
+                            echo "ERROR: vulnerable packages found"
+                            exit 1
+                        fi
+                    '''
+                }
+            }
+        }
+
+        stage('SAST — Semgrep') {
+            steps {
+                sh '''
+                    docker run --rm -v "$(pwd):/src" returntocorp/semgrep:latest \
+                        semgrep --config=auto --severity ERROR \
+                        --json --output /src/semgrep-report.json /src/src/cartservice
+                '''
+            }
+        }
+
+        stage('Secret Scanning — Gitleaks') {
+            steps {
+                sh '''
+                    docker run --rm -v "$(pwd):/repo" zricethezav/gitleaks:latest \
+                        detect --source /repo --redact --exit-code 1 \
+                        --report-format json --report-path /repo/gitleaks-report.json
+                '''
+            }
+        }
+
+        stage('Unit Tests') {
+            when { expression { !params.SKIP_TESTS } }
+            steps {
+                dir('src/cartservice') {
+                    sh '''
+                        dotnet test tests/cartservice.tests.csproj \
+                            --configuration Release \
+                            --logger "trx;LogFileName=cartservice-results.trx" \
+                            --collect:"XPlat Code Coverage" \
+                            --results-directory TestResults \
+                            /p:CoverletOutputFormat=cobertura
+                    '''
+                }
+            }
+            post {
+                always {
+                    mstest testResultsFile: 'src/cartservice/TestResults/*.trx', failOnError: false
+                    recordCoverage(
+                        tools: [[parser: 'COBERTURA', pattern: 'src/cartservice/TestResults/**/coverage.cobertura.xml']],
+                        qualityGates: [[threshold: 70, metric: 'LINE', baseline: 'PROJECT']]
+                    )
+                }
+            }
+        }
+
+        stage('Build Docker Image') {
+            steps {
+                dir('src/cartservice/src') {
+                    sh """
+                        docker build \
+                            --tag ${IMAGE_URI}:${IMAGE_TAG} \
+                            --tag ${IMAGE_URI}:${BRANCH_NAME} \
+                            --label git.commit=${GIT_SHA} \
+                            --label git.branch=${BRANCH_NAME} \
+                            --label build.number=${BUILD_NUMBER} \
+                            .
+                    """
+                }
+            }
+        }
+
+        stage('Trivy Image Scan') {
+            when { expression { !params.SKIP_SCAN } }
+            steps {
+                sh """
+                    mkdir -p trivy
+                    docker run --rm \
+                        -v /var/run/docker.sock:/var/run/docker.sock \
+                        -v "\$(pwd)/trivy:/reports" \
+                        aquasec/trivy:latest image \
+                            --exit-code 1 --severity CRITICAL --no-progress \
+                            --format json --output /reports/trivy-${SERVICE_NAME}.json \
+                            ${IMAGE_URI}:${IMAGE_TAG}
+                """
+            }
+        }
+
+        stage('Push to ECR') {
+            when { expression { params.PUSH_TO_ECR } }
+            steps {
+                withCredentials([[
+                    $class:            'AmazonWebServicesCredentialsBinding',
+                    credentialsId:     'AWS_CREDENTIALS_ID',
+                    accessKeyVariable: 'AWS_ACCESS_KEY_ID',
+                    secretKeyVariable: 'AWS_SECRET_ACCESS_KEY'
+                ]]) {
+                    sh """
+                        aws ecr get-login-password --region ${AWS_REGION} | \
+                        docker login --username AWS --password-stdin ${ECR_REGISTRY}
+
+                        aws ecr describe-repositories --repository-names ${ECR_REPO} \
+                            --region ${AWS_REGION} >/dev/null 2>&1 || \
+                        aws ecr create-repository --repository-name ${ECR_REPO} \
+                            --region ${AWS_REGION} --image-scanning-configuration scanOnPush=true
+
+                        docker push ${IMAGE_URI}:${IMAGE_TAG}
+                        docker push ${IMAGE_URI}:${BRANCH_NAME}
+                    """
+                    script {
+                        if (env.BRANCH_NAME in ['main', 'master']) {
+                            sh "docker tag ${IMAGE_URI}:${IMAGE_TAG} ${IMAGE_URI}:latest && docker push ${IMAGE_URI}:latest"
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    post {
+        always {
+            archiveArtifacts artifacts: 'semgrep-report.json, gitleaks-report.json, trivy/**, src/cartservice/dotnet-vuln.txt', allowEmptyArchive: true
+        }
+        success {
+            slackSend channel: '#ci-cd', color: 'good', tokenCredentialId: 'SLACK_CREDENTIALS_ID',
+                      message: ":white_check_mark: ${SERVICE_NAME} #${BUILD_NUMBER} succeeded (${GIT_SHA})"
+        }
+        failure {
+            slackSend channel: '#ci-cd', color: 'danger', tokenCredentialId: 'SLACK_CREDENTIALS_ID',
+                      message: ":x: ${SERVICE_NAME} #${BUILD_NUMBER} failed — ${BUILD_URL}console"
+        }
+    }
+}
